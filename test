@@ -1,211 +1,125 @@
+"""
+
+Script created by Lydia Lim on 01/11/2025
+
+Function that takes a 3D NiFti clinical image and a corresponding segmentation mask as input and crops the clinical
+image down to the size of the segmentation mask to within a margin (mm).
+
+"""
+## If editing code, remember: NumPy uses (z, y, x) indexing; SimpleITK spacing is ordered (x, y, z)
+
 import SimpleITK as sitk
 import numpy as np
 
-# ------------------------------------------------------------
-# Settings you might change
-# ------------------------------------------------------------
-mri_path = "mri.nii"
-mask_path = "kidney_right.nii"
-output_mri_path = "mri_cropped.nii.gz"
-#output_mask_path = "mask_cropped.nii.gz"
 
-# SimpleITK: (x, y, z)
-# NumPy:     (z, y, x)
-
-# Add some extra space around the contour/segmentation (in millimetres)
-margin_mm = 10.0
-
-# ------------------------------------------------------------
-# 1) Read the MRI image and the mask image
-# ------------------------------------------------------------
-mri_image = sitk.ReadImage(mri_path)
-mask_image = sitk.ReadImage(mask_path)
-
-# ------------------------------------------------------------
-# 2) Check if the mask is aligned to the MRI (same grid/geometry)
-#    If it isn't, resample the mask onto the MRI grid
-# ------------------------------------------------------------
-
-#Using methods here rather than functions. Method style: np.min(array) , fn style: array.min()
-# fn or method? sometimes only one is possible. method: properties of the thing e.g. spacing, size, orientation, metadata
-#function: computing something from data, like mean, max, argwhere
-
-same_size = (mri_image.GetSize() == mask_image.GetSize())
-same_spacing = (mri_image.GetSpacing() == mask_image.GetSpacing())
-same_origin = (mri_image.GetOrigin() == mask_image.GetOrigin())
-same_direction = (mri_image.GetDirection() == mask_image.GetDirection())
-
-#assert mri_image.GetSize() == mask_image.GetSize() if a user or the data could cause it raise an exception, if only a programmer mistake could cause it assert
-
-if not (same_size and same_spacing and same_origin and same_direction):
-    raise ValueError("Error: Mask image does not have the same matrix shape, voxel spacing, origin or orientation as the clinical image")
-#
-#     identity_transform = sitk.Transform()
-#
-#     # Nearest neighbour is important for label masks (keeps labels as integers)
-#     mask_image = sitk.Resample(
-#         mask_image,                 # image to resample
-#         mri_image,                  # reference image (grid we want)
-#         identity_transform,         # no transform, just re-grid
-#         sitk.sitkNearestNeighbor,   # interpolation method for labels
-#         0,                          # default value for background
-#         mask_image.GetPixelID()     # keep same pixel type
-#     )
-
-# ------------------------------------------------------------
-# 3) Convert the mask to a NumPy array and find where it is non-zero
-#    NOTE: SimpleITK -> NumPy gives array shape as [z, y, x]
-# ------------------------------------------------------------
-mask_array = sitk.GetArrayFromImage(mask_image)
-
-#“ argwhere = Give me the indices of the elements where this condition is true.”
-nonzero_locations = np.argwhere(mask_array > 0)
-
-if nonzero_locations.size == 0:
-    raise ValueError("The mask appears to be empty (no voxels > 0). Nothing to crop around.")
-
-# ------------------------------------------------------------
-# 4) Find the bounding box in voxel indices (min/max for z, y, x)
-# ------------------------------------------------------------
+def crop_to_mask(
+        image_path: str,
+        mask_path: str,
+        output_image_path: str,
+        margin_mm: float):
 
 
-#axis=0 is for a given array, what is the minimum of each row: no axis means what is minimum in entire array
-#axis=0 what is the min values accordsing to each row: so min value in z row, min value in y row, and min value in x row
-min_values = np.min(nonzero_locations, axis=0)
-max_values = np.max(nonzero_locations, axis=0)
-
-#Returns the integer that is the first number in the min_values array (index 0 of the 3 element array)
-#Reason why got integer is because numpy expects integers for indices of arrays
-
-#Get the 2 diaganol bounding point indicies that define the extremes of the bounding box
-z_min = int(min_values[0])
-y_min = int(min_values[1])
-x_min = int(min_values[2])
-
-z_max = int(max_values[0])
-y_max = int(max_values[1])
-x_max = int(max_values[2])
-
-# ------------------------------------------------------------
-# 5) Convert the margin from millimetres to voxels
-#    Spacing is returned as (x_spacing, y_spacing, z_spacing)
-# ------------------------------------------------------------
-
-#from the simpleITK read, already has all metadata. here you are just reading pixel spacing (mm) from tag. 0.74mm a voxel: z voxel is 7mm
-#This is from SimpleITK, which thinks in physical space so physical axes (x,y,z) designed around scanner geometry whereas numpy saw above is in array
-#data layout so is (z, y, x) : in itk x is left to right, y is post-ant and z if inf-sup. this is why the x below is indexed at 0 whereas before 0 was z
-spacing_x = mri_image.GetSpacing()[0]
-spacing_y = mri_image.GetSpacing()[1]
-spacing_z = mri_image.GetSpacing()[2]
-
-print(f"x spacing: {spacing_x}, y spacing: {spacing_y}, z spacing: {spacing_z}")
-
-#can use np.ceil instead here- as rounding here can be up or down so there is a margin of error: but thought because 10mm arbitrary
-
-#How many voxels is your margin based on desired margin (mm) and voxel spacing (mm)
-margin_x_voxels = int(round(margin_mm / spacing_x))
-margin_y_voxels = int(round(margin_mm / spacing_y))
-margin_z_voxels = int(round(margin_mm / spacing_z))
-
-# Expand the bounding box by the margin
-x_min = x_min - margin_x_voxels
-x_max = x_max + margin_x_voxels
-
-y_min = y_min - margin_y_voxels
-y_max = y_max + margin_y_voxels
-
-z_min = z_min - margin_z_voxels
-z_max = z_max + margin_z_voxels
+        image = sitk.ReadImage(image_path)
+        mask = sitk.ReadImage(mask_path)
 
 
+        # Ensure image and mask share identical spatial metadata:
+
+        same_size = (image.GetSize() == mask.GetSize())
+        same_spacing = (image.GetSpacing() == mask.GetSpacing())
+        same_origin = (image.GetOrigin() == mask.GetOrigin())
+        same_direction = (image.GetDirection() == mask.GetDirection())
+
+        if not (same_size and same_spacing and same_origin and same_direction):
+            raise ValueError(
+                "Mask image does not have the same spatial properties as the clinical image:"
+                f"Mask size {mask.GetSize()}, Image size: {image.GetSize()}"
+                f"Mask spacing: {mask.GetSpacing()}, Image spacing: {image.GetSpacing()}"
+                f"Mask origin: {mask.GetOrigin()}, Image origin: {image.GetOrigin()}"
+                f"Mask direction: {mask.GetDirection()}, Image direction: {image.GetDirection()})
 
 
-# bound_x_min = x_min - margin_x_voxels
-# bound_x_max = x_max + margin_x_voxels
-#
-# bound_y_min = y_min - margin_y_voxels
-# bound_y_max = y_max + margin_y_voxels
-#
-# bound_z_min = z_min - margin_z_voxels
-# bound_z_max = z_max + margin_z_voxels
-#
-# if bound_x_min < 0:
-#     bound_x_min = 0
-# if bound_y_min < 0:
-#     bound_y_min = 0
-# if bound_z_min < 0:
-#     bound_z_min = 0
-#
-# z_max_index = mask_array.shape[2] - 1
-# y_max_index = mask_array.shape[1] - 1
-# x_max_index = mask_array.shape[0] - 1
-#
-# if bound_x_max > x_max_index:
-#         bound_x_max = x_max_index
-# if bound_y_max > y_max_index:
-#         bound_y_max = y_max_index
-# if bound_z_max > z_max_index:
- #       bound_z_max = z_max_index
+        # Convert mask to numpy array and find where it is non-zero:
 
-# ------------------------------------------------------------
-# 6) Clamp the box so it stays inside the image bounds
-# ------------------------------------------------------------
-# Remember: mask_array.shape is (z, y, x)
+        mask_array = sitk.GetArrayFromImage(mask)
+        nonzero_locations = np.argwhere(mask_array > 0)
+        if nonzero_locations.size == 0:
+            raise ValueError(
+                "The mask appears to be empty (no voxels > 0)."
+                "Nothing to crop around.")
 
 
-if x_min < 0:
-    x_min = 0
-if y_min < 0:
-    y_min = 0
-if z_min < 0:
-    z_min = 0
+        # Find the voxel indices of the corners of the bounding box by finding min/max for z,y,x:
 
-max_z_index = mask_array.shape[0] - 1
-max_y_index = mask_array.shape[1] - 1
-max_x_index = mask_array.shape[2] - 1
+        min_values = np.min(nonzero_locations, axis=0)
+        max_values = np.max(nonzero_locations, axis=0)
 
-if x_max > max_x_index:
-    x_max = max_x_index
-if y_max > max_y_index:
-    y_max = max_y_index
-if z_max > max_z_index:
-    z_max = max_z_index
+        z_min = int(min_values[0])
+        y_min = int(min_values[1])
+        x_min = int(min_values[2])
+        z_max = int(max_values[0])
+        y_max = int(max_values[1])
+        x_max = int(max_values[2])
 
-# ------------------------------------------------------------
-# 7) Compute the ROI size (SimpleITK expects size in x,y,z order)
-# ------------------------------------------------------------
-roi_size_x = (x_max - x_min) + 1
-roi_size_y = (y_max - y_min) + 1
-roi_size_z = (z_max - z_min) + 1
 
-roi_index_x = x_min
-roi_index_y = y_min
-roi_index_z = z_min
+        # Convert margin: mm --> voxels:
 
-# ------------------------------------------------------------
-# 8) Crop the MRI (and optionally the mask) using RegionOfInterest
-# ------------------------------------------------------------
-cropped_mri = sitk.RegionOfInterest(
-    mri_image,
-    size=[roi_size_x, roi_size_y, roi_size_z],
-    index=[roi_index_x, roi_index_y, roi_index_z]
-)
-#read online that index was the smallest x y and z you wanted to include for this fn to work as intended
+        spacing_x = image.GetSpacing()[0]
+        spacing_y = image.GetSpacing()[1]
+        spacing_z = image.GetSpacing()[2]
 
-# cropped_mask = sitk.RegionOfInterest(
-#     mask_image,
-#     size=[roi_size_x, roi_size_y, roi_size_z],
-#     index=[roi_index_x, roi_index_y, roi_index_z]
-# )
+        margin_x_voxels = int(round(margin_mm / spacing_x))
+        margin_y_voxels = int(round(margin_mm / spacing_y))
+        margin_z_voxels = int(round(margin_mm / spacing_z))
 
-# ------------------------------------------------------------
-# 9) Save outputs
-# ------------------------------------------------------------
-sitk.WriteImage(cropped_mri, output_mri_path)
-#sitk.WriteImage(cropped_mask, output_mask_path)
+        # Add padding to bounding box according to margin:
 
-print("Done!")
-print("Cropped MRI saved to:", output_mri_path)
-#print("Cropped mask saved to:", output_mask_path)
-print("Crop box (x_min,x_max,y_min,y_max,z_min,z_max):",
-      x_min, x_max, y_min, y_max, z_min, z_max)
+        x_min = x_min - margin_x_voxels
+        x_max = x_max + margin_x_voxels
+        y_min = y_min - margin_y_voxels
+        y_max = y_max + margin_y_voxels
+        z_min = z_min - margin_z_voxels
+        z_max = z_max + margin_z_voxels
+
+        # Incase bounding box is outside image, anchor to inside image:
+
+        if x_min < 0:
+            x_min = 0
+        if y_min < 0:
+            y_min = 0
+        if z_min < 0:
+            z_min = 0
+
+        max_z_index = mask_array.shape[0] - 1  # -1 is because N array element's indexing start at 0 and end at N-1
+        max_y_index = mask_array.shape[1] - 1
+        max_x_index = mask_array.shape[2] - 1
+
+        if x_max > max_x_index:
+            x_max = max_x_index
+        if y_max > max_y_index:
+            y_max = max_y_index
+        if z_max > max_z_index:
+            z_max = max_z_index
+
+
+        # Define ROI size and index for SITK ROI function:
+
+        roi_size_x = (x_max - x_min) + 1
+        roi_size_y = (y_max - y_min) + 1
+        roi_size_z = (z_max - z_min) + 1
+
+        roi_index_x = x_min
+        roi_index_y = y_min
+        roi_index_z = z_min
+
+        cropped_image = sitk.RegionOfInterest(
+            image,
+            size=[roi_size_x, roi_size_y, roi_size_z],
+            index=[roi_index_x, roi_index_y, roi_index_z]
+
+        
+      
+        sitk.WriteImage(cropped_image, output_image_path)
+        
+        
+return cropped_image
